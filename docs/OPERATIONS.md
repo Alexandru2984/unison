@@ -25,6 +25,8 @@ readlink -f /var/www/unison.micutu.com/current
 
 Do not print `.env`, tunnel credentials, private keys or authentication headers in issue reports. Do not send submitted idea content to logs.
 
+The access log `/var/log/nginx/unison.micutu.com.access.log` uses the `unison_private` format, defined in `infra/nginx/unison-limits.conf`. Each line records the time, the client network (/24 or /64), the method, the path without its query, the status, the size, the duration and the upstream status. Search text, user agents and referrers are not recorded. Rate-limit rejections are kept out of the error log; the access log records them as 429. Nginx's logrotate keeps 14 days.
+
 ## Backup and recovery
 
 Use SQLite's online backup API while the service is live; copying just the `.db` file can miss transactions in the WAL. Store backups outside the checkout with mode 0600 and record the corresponding Git revision. Check `PRAGMA integrity_check` against the backup. Keep old frontend releases until the new release passes local and public checks.
@@ -81,9 +83,17 @@ Limits: root on this VPS can use the token to delete the Drive copies, which the
 
 A failed round is retried twice, 30 seconds apart, so a deployment's restart does not raise an alert. An outage is therefore reported within about seven minutes. The output names failing checks without response bodies, because the alert forwards the unit's journal. Requests identify themselves as `unison-healthcheck/1`; Cloudflare rejects Python's default client name. Run it by hand with `sudo systemctl start unison-health` or, read-only, with `python3 -I scripts/healthcheck.py`.
 
+`unison-logwatch.timer` runs `/usr/local/libexec/unison/logwatch.py` every five minutes over the last 15 minutes of this vhost's access log, including its first rotation. It fails when:
+- 10 or more responses were 5xx other than 507;
+- 300 or more were 429;
+- any was 507 (the board is full);
+- the newest line is not in the private format, for example after an old vhost was restored.
+
+Its output gives counts, statuses, the number of client networks and up to three route shapes, such as `502 POST /api/idea/{n}/branch x8`. Run it by hand with `sudo python3 -I /usr/local/libexec/unison/logwatch.py`, adding `--minutes 60` for a longer window. Its sandbox has no network and a private `/var/log` that holds only that log.
+
 When the host provides the `swift-vapor-alert@.service` and `swift-vapor-resolved@.service` templates, deployment installs drop-ins:
-- `alert.conf` (`OnFailure=`) for `unison-backend`, `unison-backup`, `unison-offsite`, `unison-offsite-check` and `unison-health`;
-- `resolved.conf` (`OnSuccess=`) for the four periodic units.
+- `alert.conf` (`OnFailure=`) for `unison-backend`, `unison-backup`, `unison-offsite`, `unison-offsite-check`, `unison-health` and `unison-logwatch`;
+- `resolved.conf` (`OnSuccess=`) for the five periodic units.
 
 The template sends the operator alert through Telegram, falling back to mail. It repeats the same problem at most once a day and sends one "resolved" note when the unit next succeeds. A crash of `unison-backend` itself alerts on its own, and `Restart=always` keeps restarting it. Check the units with `systemctl list-timers 'unison-*'` and `systemctl --failed`.
 
@@ -113,4 +123,4 @@ Use `sudo python3 scripts/moderate.py queue` to inspect pending reports and [the
 
 ## Remaining operator work
 
-Outages, failed backups and stale off-host copies alert through the host's template. Bursts of 429/5xx responses and engine timeouts are still only in the logs. Rehearse a full restore on a spare host occasionally; each off-host run and check restores only into scratch space. Decide retention and moderation rules, and review Cloudflare origin rules. These cannot be considered complete merely because a script or log exists.
+Outages, failed backups, stale off-host copies and bursts of errors, rate limiting or capacity refusals alert through the host's template. Thresholds come from a quiet baseline: no 5xx or 429 in the 15 days before v2.3. Revisit them if traffic grows. Rehearse a full restore on a spare host occasionally; each off-host run and check restores only into scratch space. Decide retention and moderation rules, and review Cloudflare origin rules. These cannot be considered complete merely because a script or log exists.

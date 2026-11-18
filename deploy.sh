@@ -226,7 +226,7 @@ armed=0
 
 # Post-release housekeeping: failures are reported but never undo a verified release.
 # Failures and recoveries use this VPS's operator alert channel when it provides one.
-# The health probe is installed outside the API release so it outlives a broken one.
+# The health probe and log watch are installed outside the API release so they outlive a broken one.
 offsite_credential=/etc/unison-backend/offsite-rclone.conf
 drop_in() {  # unit, drop-in file, host template it needs
   if [[ -f "$3" ]]; then
@@ -239,16 +239,16 @@ drop_in() {  # unit, drop-in file, host template it needs
 install_ops_units() {
   local unit
   install -d -m 0755 /usr/local/libexec/unison || return 1
-  install -m 0755 "$project_dir/scripts/healthcheck.py" /usr/local/libexec/unison/healthcheck.py || return 1
-  install -m 0644 "$project_dir"/infra/systemd/unison-{backup,offsite,offsite-check,health}.service \
-    "$project_dir"/infra/systemd/unison-{backup,offsite-check,health}.timer /etc/systemd/system/ || return 1
-  for unit in unison-backend unison-backup unison-offsite unison-offsite-check unison-health; do
+  install -m 0755 "$project_dir/scripts/healthcheck.py" "$project_dir/scripts/logwatch.py" /usr/local/libexec/unison/ || return 1
+  install -m 0644 "$project_dir"/infra/systemd/unison-{backup,offsite,offsite-check,health,logwatch}.service \
+    "$project_dir"/infra/systemd/unison-{backup,offsite-check,health,logwatch}.timer /etc/systemd/system/ || return 1
+  for unit in unison-backend unison-backup unison-offsite unison-offsite-check unison-health unison-logwatch; do
     drop_in "$unit" alert.conf /etc/systemd/system/swift-vapor-alert@.service || return 1
   done
-  for unit in unison-backup unison-offsite unison-offsite-check unison-health; do
+  for unit in unison-backup unison-offsite unison-offsite-check unison-health unison-logwatch; do
     drop_in "$unit" resolved.conf /etc/systemd/system/swift-vapor-resolved@.service || return 1
   done
-  systemctl daemon-reload && systemctl enable --now unison-backup.timer unison-health.timer || return 1
+  systemctl daemon-reload && systemctl enable --now unison-backup.timer unison-health.timer unison-logwatch.timer || return 1
   # The check fails loudly without its credential, so it only runs once that exists.
   if [[ -f "$offsite_credential" ]]; then
     systemctl enable --now unison-offsite-check.timer

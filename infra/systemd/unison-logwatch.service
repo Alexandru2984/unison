@@ -1,0 +1,50 @@
+[Unit]
+Description=Idea Evolution error-rate watch over its private access log
+# Installed outside the API release, like the health probe.
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+# Group adm reads Nginx logs. The private /var/log shows only this vhost's
+# access log and its first rotation, and the watch has no network at all.
+SupplementaryGroups=adm
+TemporaryFileSystem=/var/log:ro
+BindReadOnlyPaths=/var/log/nginx/unison.micutu.com.access.log -/var/log/nginx/unison.micutu.com.access.log.1
+PrivateNetwork=yes
+IPAddressDeny=any
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/unison/logwatch.py --log /var/log/nginx/unison.micutu.com.access.log
+Nice=10
+TimeoutStartSec=2min
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/unison-backend -/etc/unison-backend -/var/backups/unison-backend -/var/lib/unison-backups
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+TasksMax=8
+MemoryMax=128M

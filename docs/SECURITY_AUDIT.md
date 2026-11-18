@@ -45,7 +45,12 @@ All public ideas can be read without authentication. At audit time the live data
 
 ### Detection
 
-Since v2.2, a five-minute probe checks the loopback API, the database, the public path through Cloudflare, the served release, the page's security headers and the WebSocket. It alerts after three failed rounds a minute apart, so outages reach the operator within about seven minutes. A service crash alerts directly, and a six-hourly check alerts on missing, stale or damaged off-host copies. Alerts use the host's existing Telegram/mail template. Sustained 429/5xx increases, mutation timeouts and connection-cap rejections are still reviewed in the Nginx logs and the journal only.
+Since v2.2, a five-minute probe checks the loopback API, the database, the public path through Cloudflare, the served release, the page's security headers and the WebSocket. It alerts after three failed rounds a minute apart, so outages reach the operator within about seven minutes. A service crash alerts directly, and a six-hourly check alerts on missing, stale or damaged off-host copies. Every five minutes, a watch over the private access log alerts on the last 15 minutes when:
+- 10 or more server errors occurred, including engine timeouts and failures;
+- 300 or more requests were rate limited;
+- any request was refused because the board is full.
+
+Alerts use the host's existing Telegram/mail template. The error log still records scanners denied by the dotfile rule, with their addresses, because Nginx cannot format it.
 
 ### Response
 
@@ -104,6 +109,7 @@ Scope: the deployed revision `206c600`, its live Nginx/systemd configuration (id
 | OPS-03 | Low | HTML responses carry two `Cache-Control` headers (`expires -1` and `no-store`); `/index.html` lacks a method restriction. | Fixed in E6 (`d151ebb`). |
 | DEV-01 | Low | The production virtual environment lacks test dependencies, and Starlette 1.7 deprecates `httpx` in favor of `httpx2` for its test client. | Fixed in E6 (`d151ebb`): `httpx2` and pip-tools in the development requirements. |
 | FE-01 | Low | The browser rejects a whole page of results containing an unknown transformation, so adding engine rules would break already-open tabs and frontend rollbacks. | Fixed in E2 (`d628bd0`): unknown rules render with a generic label. |
+| PRIV-01 | Low | Found after v2.2. The vhost logged in Nginx's `combined` format and kept it for 14 days: full client addresses, user agents, referrers and query strings, which carry visitors' search text. Every rate-limit rejection also went to the error log with the address and the full request line. | Fixed in E11: the `unison_private` format records time, client network (/24 or /64), method, path without query, status, size, duration and upstream status. Rate-limit rejections log at `info`, below the error log's level. Lines written before the change age out of the rotated logs within 14 days. |
 
 Confirmed absent in this pass: SQL injection (parameterized queries throughout), shell injection (argument vectors), stored XSS (React text nodes, escaped Markdown export), CSRF on writes (origin + JSON content-type checks), clickjacking (frame-ancestors/X-Frame-Options), open CORS. Real-IP handling is correct: Nginx trusts `CF-Connecting-IP` only from Cloudflare ranges and the local tunnel, and Uvicorn trusts `X-Forwarded-For` only from loopback.
 
@@ -114,5 +120,5 @@ New surface added in v2 and how it is bounded:
 - **Previews.** Nothing is persisted. They run in the same bounded engine slots, with their own Nginx zone and application bucket, and idea previews are cached by id.
 - **Watering.** One reaction per client per idea per day, deduplicated in memory with a per-process secret HMAC. No address is stored, the deduplication map is bounded, and hidden ideas return 404.
 - **Service worker.** It caches only same-origin `/assets` and the app shell, never `/api` or `/ws`, and is blocked in browser tests.
-- **Monitoring.** The probe is a transient, capability-free `DynamicUser` that sees no database, snapshot, credential or backup. It prints only check names and short reasons, never response bodies, because the alert forwards its journal off the host. The off-host check reuses the upload's sandbox and is read-only on the remote.
+- **Monitoring.** The probe is a transient, capability-free `DynamicUser` that sees no database, snapshot, credential or backup. The log watch joins group `adm` but sees a private `/var/log` holding only this vhost's access log, and it has no network. It prints only check names and short reasons, never response bodies, because the alert forwards its journal off the host. The off-host check reuses the upload's sandbox and is read-only on the remote.
 - **Off-host backups.** A transient, capability-free `DynamicUser` receives the root-only rclone credential through `LoadCredential=` and gives rclone a private copy. It joins group `unisonapp` only to read snapshots and cannot see the live database. Archives are encrypted by rclone crypt before upload, and every run verifies them by download. Retention deletes only this job's own archive names. Accepted risk: the shared Google token has full Drive scope, and root on the VPS could delete the copies (Drive trash keeps them for 30 days).
