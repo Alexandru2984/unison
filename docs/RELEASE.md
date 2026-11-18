@@ -2,6 +2,38 @@
 
 **Published:** https://unison.micutu.com/
 
+## v2.3 release: private logs, error alerts and restore drill (2026-11-19)
+
+Deployed code revision: `1b706dddbf1312666655c0ef583cdf7084756dd6`. It covers:
+- the private access log and the error-burst watch (`7b33ade`);
+- the weekly restore drill (`fbef23f`);
+- the fix to the watch's format rule (`1b706dd`).
+
+Before deployment:
+- Operations: 46 tests. 13 are new:
+  - six cover the log watch: thresholds, rotation, route shapes and bounded reads;
+  - one drives a throwaway, unprivileged Nginx with the real `unison_private` format. It covers IPv4 → /24, IPv6 → /64 or /32, and no query string, agent or referrer in the log, and every line parses;
+  - five boot this checkout's API on a restored copy from a local crypt remote. With `RUN_ENGINE_TESTS=1` this includes the engine branch;
+  - one checks the units.
+
+  Backend: 69 tests. Also shellcheck and `scripts/check_nginx.sh`.
+- Rehearsal in transient units built from the real unit files:
+  - the log watch saw only this vhost's access log and its rotation, and had no network;
+  - the restore drill fetched the newest copy from Google Drive, and its second part served it on a release copy mounted only inside the sandbox. It reported 14 ideas and all seven checks.
+  - that second part could not see the live database, the snapshots, the credential or the home directory, and could not reach any outside address;
+  - two units with the same named `DynamicUser` shared its UID and cache.
+
+Deployment: `sudo ./deploy.sh` exited 0 twice, with private backups `/var/backups/unison-backend/20261118T221134Z` and `20261118T221432Z`. The candidate smoke passed and there was no rollback.
+
+Incident during the first deployment: a false alert. The log watch's first run fired seconds after Nginx's reload. The deployment's own public checks had just been served by the previous workers in the old format, and the rule then judged the format by the newest line alone. One Telegram alert went out at 00:12:24 EET. The timer was stopped and the rule fixed: a window with no private-format line, while the health probe writes one every five minutes. The first run now also waits five minutes after the timer's activation. After redeployment the watch passed (`ok: 17 requests in 15 min`). The template then sent its "resolved" note, which also confirmed alert delivery for these units. Workers from before a reload can live for days while their WebSockets stay open, so the newest-line rule would have kept producing false alerts.
+
+After deployment:
+- New access-log lines carry the client network and the path without its query. All unit drop-ins are installed, and no unit is failed.
+- `systemctl start unison-restore-drill` restored `evolution-20261118T123920Z.db.gz` and served it from release `1b706dddbf13` without network. It passed health, stats, list, share, sitemap, seed and branch in 1.3 s, and left the cache empty.
+- The public fingerprint is unchanged (`5f2d135734f70053`, the same 14 ids). Health is ok, and all ten public browser checks pass.
+
+Known: lines written before the switch, and by workers older than the reload, keep the old detail until logrotate removes them within 14 days. The error log still records scanners refused by the dotfile rule.
+
 ## v2.2 release: monitoring and alerts (2026-11-18)
 
 Deployed code revision: `0121d23099caeb9b6c23a94035c3e689362034d4`. It adds the five-minute health probe, the six-hourly off-host check and the host's alert and recovery drop-ins.

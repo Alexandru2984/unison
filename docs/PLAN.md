@@ -49,6 +49,6 @@ Decisions by the owner: one production deployment after all stages; Romanian and
 | E9 | Off-host backups | Encrypted, verified Google Drive copies after each snapshot, with retention and a restore command | `371684e` |
 | E10 | Monitoring | Five-minute health probe, six-hourly off-host check, alert and recovery notes through the host template | `0121d23` |
 | E11 | Private logs and error alerts | Access log without query strings, agents, referrers or full addresses; alerts on 5xx, 429 and capacity bursts | `7b33ade` |
-| E12 | Weekly restore drill | The newest off-host copy is restored and served by this release without network: rows match, a seed and an engine branch are stored in the copy | this commit |
+| E12 | Weekly restore drill | The newest off-host copy is restored and served by this release without network: rows match, a seed and an engine branch are stored in the copy | `fbef23f` |
 
 Not in scope: accounts, third-party bot challenges or analytics, Cloudflare/tunnel changes, changing the four original rules (existing branches stay reproducible).
