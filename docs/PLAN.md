@@ -47,6 +47,6 @@ Decisions by the owner: one production deployment after all stages; Romanian and
 | E7 | SEO and CI | Metadata, structured data, crawl files, workflows covering every new suite. FAQPage markup was dropped: Google shows FAQ rich results only for authoritative government and health sites, and the markup would have to match visible content | this commit |
 | E8 | Deployment | Candidate verification, backup, public browser checks, existing ideas preserved | see RELEASE.md |
 | E9 | Off-host backups | Encrypted, verified Google Drive copies after each snapshot, with retention and a restore command | `371684e` |
-| E10 | Monitoring | Five-minute health probe, six-hourly off-host check, alert and recovery notes through the host template | this commit |
+| E10 | Monitoring | Five-minute health probe, six-hourly off-host check, alert and recovery notes through the host template | `0121d23` |
 
 Not in scope: accounts, third-party bot challenges or analytics, Cloudflare/tunnel changes, changing the four original rules (existing branches stay reproducible).

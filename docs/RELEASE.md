@@ -2,6 +2,43 @@
 
 **Published:** https://unison.micutu.com/
 
+## v2.2 release: monitoring and alerts (2026-11-18)
+
+Deployed code revision: `0121d23099caeb9b6c23a94035c3e689362034d4`. It adds the five-minute health probe, the six-hourly off-host check and the host's alert and recovery drop-ins.
+
+Before deployment:
+- Operations: 33 tests, 13 of them new. Nine drive the probe against a local stand-in for the site:
+  - each of the six checks fails by name;
+  - transient failures recover on retry;
+  - response bodies never reach the output;
+  - every request carries the probe's user agent.
+
+  Four drive `check` against a local rclone crypt remote:
+  - an upload still in progress is tolerated, a missed upload is not;
+  - missing, stale and damaged copies are reported;
+  - a changed local snapshot is reported, and a planted link is refused;
+  - the remote is left unchanged.
+
+  Backend: 69 tests. Also shellcheck.
+- Rehearsal in transient units built from the real unit files:
+  - the probe passed against production;
+  - from the same sandbox, the snapshot, database, credential and home directories were unreadable;
+  - `check` against Google Drive restored the newest copy and matched the local snapshot byte for byte;
+  - with the credential path missing, the unit failed with status 243 instead of skipping.
+- On this host's systemd, a crash under `Restart=always` triggers `OnFailure=`. A transient `/bin/false` unit showed "Triggering OnFailure= dependencies", so the API's alert drop-in fires on crashes.
+
+Deployment: `sudo ./deploy.sh` exited 0, the candidate smoke passed, and there was no rollback. Private backup: `/var/backups/unison-backend/20261118T184058Z`.
+- `unison-health.timer` and `unison-offsite-check.timer` are enabled.
+- All five units have the alert drop-in, and the four periodic units have the recovery drop-in.
+- The installed probe is identical to `scripts/healthcheck.py`.
+
+After deployment:
+- The first timer run reported `healthy: revision 0121d23099ca, 6 checks in 0.5s`. Its recovery unit ran and sent nothing, because no alert was open.
+- `systemctl start unison-offsite-check` verified `evolution-20261118T123920Z.db.gz` (6.1 h old) in 13 s, with `matches_local: true`.
+- The public fingerprint is unchanged (`5f2d135734f70053`, the same 14 ids). All ten public browser checks pass, including the strict variant.
+
+Not exercised: delivery of an actual Telegram/mail alert for these units, which would message the operator. The template already serves the other applications on this host. Bursts of 429/5xx responses are still visible only in the logs.
+
 ## v2.1 release: off-host backups (2026-11-18)
 
 Deployed code revision: `6efc9b410c37a88a05bb85dcf310c0513b53be08`. It covers the verified, encrypted off-host backups (`371684e`) and the first-load fix (`6efc9b4`).
