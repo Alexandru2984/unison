@@ -1,0 +1,53 @@
+[Unit]
+Description=Weekly restore drill, part 2: run the API on the restored copy, without network
+# Started by unison-restore-drill.service after a verified fetch.
+After=unison-restore-drill.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+User=unison-drill
+CacheDirectory=unison-restore-drill
+CacheDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -I /opt/unison-backend/current/restore_drill.py boot
+Nice=10
+TimeoutStartSec=5min
+
+# The production API's sandbox, plus a private network namespace: the restored
+# site and its engine only ever see their own loopback.
+PrivateNetwork=yes
+PrivateIPC=yes
+InaccessiblePaths=/var/lib/unison-backend -/etc/unison-backend -/var/backups/unison-backend -/var/lib/unison-backups
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+LimitCORE=0
+LimitNOFILE=4096
+TasksMax=64
+CPUQuota=100%
+MemoryHigh=384M
+MemoryMax=512M

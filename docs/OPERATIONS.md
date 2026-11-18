@@ -56,6 +56,18 @@ Otherwise it downloads and restores that copy again and compares it with the loc
 
 The credential is `/etc/unison-backend/offsite-rclone.conf` (root, 0600). It holds only the `gdrive` and `gdrive-vps-crypt` remotes, the same ones the other applications on this VPS use. The job skips itself while the file is absent. To provision or rotate it, copy those two sections from an authorised rclone configuration. The crypt passwords decrypt every archive: keep them in a password manager outside this VPS, because losing the server also loses this copy of them.
 
+Every Sunday at about 05:47 UTC, `unison-restore-drill.timer` runs a restore drill in two parts. Both run as the same transient user, `unison-drill`, and share its private cache.
+1. `unison-restore-drill.service` (network and credential): `restore_drill.py fetch` downloads the newest complete copy, checks it against its manifest, restores it and runs the integrity check.
+2. `unison-restore-drill-api.service` (no network: a private namespace with loopback only, in the production API's sandbox): `restore_drill.py boot` starts the installed API release on a copy of that database, with production settings. It then requires:
+   - health ok on the installed revision;
+   - statistics, the idea list and the newest share page that match the restored rows;
+   - the sitemap;
+   - a new seed and an engine-made branch stored in the copy.
+
+   It stops the API and deletes every restored file.
+
+Neither part can see the live database, the snapshots or the deployment backups, so the drill's writes exist only in its deleted copy. A failure of either part alerts. Check it with `journalctl -u unison-restore-drill -u unison-restore-drill-api`, or run it now with `sudo systemctl start unison-restore-drill`. Deployment enables its timer only once the credential exists.
+
 To restore from Google Drive:
 
 ```bash
@@ -92,8 +104,8 @@ A failed round is retried twice, 30 seconds apart, so a deployment's restart doe
 Its output gives counts, statuses, the number of client networks and up to three route shapes, such as `502 POST /api/idea/{n}/branch x8`. Run it by hand with `sudo python3 -I /usr/local/libexec/unison/logwatch.py`, adding `--minutes 60` for a longer window. Its sandbox has no network and a private `/var/log` that holds only that log.
 
 When the host provides the `swift-vapor-alert@.service` and `swift-vapor-resolved@.service` templates, deployment installs drop-ins:
-- `alert.conf` (`OnFailure=`) for `unison-backend`, `unison-backup`, `unison-offsite`, `unison-offsite-check`, `unison-health` and `unison-logwatch`;
-- `resolved.conf` (`OnSuccess=`) for the five periodic units.
+- `alert.conf` (`OnFailure=`) for `unison-backend`, `unison-backup`, `unison-offsite`, `unison-offsite-check`, `unison-health`, `unison-logwatch`, `unison-restore-drill` and `unison-restore-drill-api`;
+- `resolved.conf` (`OnSuccess=`) for the periodic units, which include both parts of the restore drill.
 
 The template sends the operator alert through Telegram, falling back to mail. It repeats the same problem at most once a day and sends one "resolved" note when the unit next succeeds. A crash of `unison-backend` itself alerts on its own, and `Restart=always` keeps restarting it. Check the units with `systemctl list-timers 'unison-*'` and `systemctl --failed`.
 
@@ -123,4 +135,4 @@ Use `sudo python3 scripts/moderate.py queue` to inspect pending reports and [the
 
 ## Remaining operator work
 
-Outages, failed backups, stale off-host copies and bursts of errors, rate limiting or capacity refusals alert through the host's template. Thresholds come from a quiet baseline: no 5xx or 429 in the 15 days before v2.3. Revisit them if traffic grows. Rehearse a full restore on a spare host occasionally; each off-host run and check restores only into scratch space. Decide retention and moderation rules, and review Cloudflare origin rules. These cannot be considered complete merely because a script or log exists.
+Outages, failed backups, stale off-host copies and bursts of errors, rate limiting or capacity refusals alert through the host's template. Thresholds come from a quiet baseline: no 5xx or 429 in the 15 days before v2.3. Revisit them if traffic grows. Rehearse a full restore on a spare host occasionally. The weekly drill proves that the copy boots this release on this host, not that a new server can be built. Decide retention and moderation rules, and review Cloudflare origin rules. These cannot be considered complete merely because a script or log exists.

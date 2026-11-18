@@ -346,9 +346,12 @@ class UnitTests(unittest.TestCase):
     def test_deploy_installs_the_probe_timers_and_alert_drop_ins(self):
         deploy = (ROOT / 'deploy.sh').read_text()
         self.assertIn('install -m 0755 "$project_dir/scripts/healthcheck.py" "$project_dir/scripts/logwatch.py" /usr/local/libexec/unison/', deploy)
-        self.assertIn('for unit in unison-backend unison-backup unison-offsite unison-offsite-check unison-health unison-logwatch; do', deploy)
+        self.assertIn('periodic_units=(unison-backup unison-offsite unison-offsite-check unison-health unison-logwatch '
+                      'unison-restore-drill unison-restore-drill-api)', deploy)
+        self.assertIn('for unit in unison-backend "${periodic_units[@]}"; do\n    drop_in "$unit" alert.conf', deploy)
+        self.assertIn('for unit in "${periodic_units[@]}"; do\n    drop_in "$unit" resolved.conf', deploy)
         self.assertIn('enable --now unison-backup.timer unison-health.timer unison-logwatch.timer', deploy)
-        self.assertIn('enable --now unison-offsite-check.timer', deploy)
+        self.assertIn('enable --now unison-offsite-check.timer unison-restore-drill.timer', deploy)
         self.assertIn('OnFailure=swift-vapor-alert@%n.service', self.read('alert.conf'))
         self.assertIn('OnSuccess=swift-vapor-resolved@%n.service', self.read('resolved.conf'))
         for name in re.findall(r'unison-\{([a-z,-]+)\}\.(service|timer)', deploy):

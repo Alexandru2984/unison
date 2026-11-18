@@ -236,24 +236,25 @@ drop_in() {  # unit, drop-in file, host template it needs
     rm -f "/etc/systemd/system/$1.service.d/$2"
   fi
 }
+periodic_units=(unison-backup unison-offsite unison-offsite-check unison-health unison-logwatch unison-restore-drill unison-restore-drill-api)
 install_ops_units() {
   local unit
   install -d -m 0755 /usr/local/libexec/unison || return 1
   install -m 0755 "$project_dir/scripts/healthcheck.py" "$project_dir/scripts/logwatch.py" /usr/local/libexec/unison/ || return 1
-  install -m 0644 "$project_dir"/infra/systemd/unison-{backup,offsite,offsite-check,health,logwatch}.service \
-    "$project_dir"/infra/systemd/unison-{backup,offsite-check,health,logwatch}.timer /etc/systemd/system/ || return 1
-  for unit in unison-backend unison-backup unison-offsite unison-offsite-check unison-health unison-logwatch; do
+  install -m 0644 "$project_dir"/infra/systemd/unison-{backup,offsite,offsite-check,health,logwatch,restore-drill,restore-drill-api}.service \
+    "$project_dir"/infra/systemd/unison-{backup,offsite-check,health,logwatch,restore-drill}.timer /etc/systemd/system/ || return 1
+  for unit in unison-backend "${periodic_units[@]}"; do
     drop_in "$unit" alert.conf /etc/systemd/system/swift-vapor-alert@.service || return 1
   done
-  for unit in unison-backup unison-offsite unison-offsite-check unison-health unison-logwatch; do
+  for unit in "${periodic_units[@]}"; do
     drop_in "$unit" resolved.conf /etc/systemd/system/swift-vapor-resolved@.service || return 1
   done
   systemctl daemon-reload && systemctl enable --now unison-backup.timer unison-health.timer unison-logwatch.timer || return 1
-  # The check fails loudly without its credential, so it only runs once that exists.
+  # The check and the drill fail loudly without their credential, so they only run once it exists.
   if [[ -f "$offsite_credential" ]]; then
-    systemctl enable --now unison-offsite-check.timer
+    systemctl enable --now unison-offsite-check.timer unison-restore-drill.timer
   else
-    systemctl disable --now unison-offsite-check.timer 2>/dev/null || true
+    systemctl disable --now unison-offsite-check.timer unison-restore-drill.timer 2>/dev/null || true
   fi
 }
 if ! install_ops_units; then

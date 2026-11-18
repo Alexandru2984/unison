@@ -1,0 +1,54 @@
+[Unit]
+Description=Weekly restore drill, part 1: fetch the newest Idea Evolution off-host copy
+# Part 2, unison-restore-drill-api.service, starts this release's API on the
+# copy without any network. Both run as the same transient user and share its
+# private cache; part 2 deletes the restored files.
+Wants=network-online.target
+After=network-online.target
+OnSuccess=unison-restore-drill-api.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+User=unison-drill
+LoadCredential=rclone.conf:/etc/unison-backend/offsite-rclone.conf
+CacheDirectory=unison-restore-drill
+CacheDirectoryMode=0700
+UMask=0077
+Environment=GOMAXPROCS=2
+ExecStart=/usr/bin/python3 -I /opt/unison-backend/current/restore_drill.py fetch --remote gdrive-vps-crypt:apps/unison.micutu.com
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/unison-backend -/etc/unison-backend -/var/backups/unison-backend -/var/lib/unison-backups
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+TasksMax=64
+MemoryMax=512M

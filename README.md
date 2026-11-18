@@ -97,10 +97,11 @@ Pagination headers: `X-Has-More`, `X-Next-Cursor`, `X-Board-Revision`. Use one c
 
 [Operations and rollback](docs/OPERATIONS.md), [security audit](docs/SECURITY_AUDIT.md), [product plan](docs/PLAN.md) and [release verification](docs/RELEASE.md).
 
-The service runs as `unisonapp` from a read-only, root-owned API release, with its own hash-locked virtualenv and engine copy under `/opt/unison-runtime`. The development checkout is not visible to it. It has a private writable database and loopback-only network access, with CPU, memory and process limits. Daily verified snapshots are copied to Google Drive, encrypted with rclone crypt, and every copy is checked by downloading and restoring it. Three checks alert through the host's Telegram/mail channel:
+The service runs as `unisonapp` from a read-only, root-owned API release, with its own hash-locked virtualenv and engine copy under `/opt/unison-runtime`. The development checkout is not visible to it. It has a private writable database and loopback-only network access, with CPU, memory and process limits. Daily verified snapshots are copied to Google Drive, encrypted with rclone crypt, and every copy is checked by downloading and restoring it. Four checks alert through the host's Telegram/mail channel:
 - a five-minute probe of the API, the public site and the WebSocket;
 - a five-minute watch for error, rate-limit and capacity bursts in the access log;
-- a six-hourly check of the off-host copies.
+- a six-hourly check of the off-host copies;
+- a weekly drill that restores the newest copy and runs this release's API on it, without network.
 
 The access log keeps no search text, user agents or full addresses. Nginx retains Cloudflare origin protections, TLS, CSP and request/connection limits. Deployment keeps this application's port at 8097 and does not change other vhosts or tunnel routing.
 

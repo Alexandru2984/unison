@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore the newest Idea Evolution off-host copy every week
+
+[Timer]
+OnCalendar=Sun *-*-* 05:47:00 UTC
+RandomizedDelaySec=20min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
