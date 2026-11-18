@@ -2,7 +2,9 @@
 Description=Watch Idea Evolution error rates every five minutes
 
 [Timer]
-OnBootSec=4min
+# Five minutes after activation, at boot or at the first install: by then the
+# health probe has written private-format lines after Nginx's reload.
+OnActiveSec=5min
 OnUnitActiveSec=5min
 RandomizedDelaySec=30s
 AccuracySec=30s

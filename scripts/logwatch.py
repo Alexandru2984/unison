@@ -7,8 +7,12 @@ Over the last 15 minutes it fails when:
   rate limited   429 responses reach --max-rate-limited (default 300)
   capacity       any 507: the public board is full and refuses every new idea
 
-It also fails when the newest log line is not in the private `unison_private`
-format, because then it could no longer see anything. The log holds no query
+It also fails when the newest line is in another format and no line of the
+window is in the private `unison_private` one, because then it can no longer
+see anything. The health probe writes private lines every five minutes. Old
+Nginx workers may still log in the previous format after a reload, for example
+when a WebSocket they serve closes hours later, and those lines alone are not a
+failure. The log holds no query
 strings, user agents or full client addresses. The output adds only counts,
 statuses, the number of client networks and route shapes with numbers removed,
 because the operator alert forwards this unit's journal.
@@ -85,7 +89,7 @@ class Window:
 
 
 def scan(log: Path, since: datetime, now: datetime) -> tuple[Window, bool]:
-    """Requests in [since, now] from the log and its first rotation, and whether the newest line is private."""
+    """Private-format requests in [since, now] from the log and its first rotation, and whether the newest line is private."""
     window = Window()
     current = tail_lines(log)
     for line in tail_lines(log.with_name(log.name + '.1')) + current:
@@ -112,8 +116,8 @@ def main(argv=None) -> int:
     now = args.now or datetime.now(timezone.utc)
     window, private = scan(args.log, now - timedelta(minutes=args.minutes), now)
     problems, span = [], f'in the last {args.minutes} min'
-    if not private:
-        problems.append(f'the newest line of {args.log.name} is not in the unison_private format; check the vhost')
+    if not private and not window.requests:
+        problems.append(f'{args.log.name} has no line in the unison_private format {span}; check the vhost')
     if window.count('server') >= args.max_server_errors:
         problems.append(f'server errors {span}: {window.describe("server")} (limit {args.max_server_errors})')
     if window.count('limited') >= args.max_rate_limited:

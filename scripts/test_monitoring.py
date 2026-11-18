@@ -234,11 +234,15 @@ class LogwatchTests(unittest.TestCase):
         combined = '203.0.113.7 - - [18/Nov/2026:21:59:00 +0200] "GET /api/idea?q=private HTTP/2.0" 200 9 "-" "agent"'
         self.write([combined, entry(1)])
         self.assertEqual(self.watch()[0], 0)
+        # After a reload, an old worker logs a WebSocket that closes later in the old format.
         self.write([entry(1), combined])
-        status, output = self.watch()
-        self.assertEqual(status, 1)
-        self.assertIn('is not in the unison_private format', output)
-        self.assertNotIn('private', output.replace('unison_private', ''))
+        self.assertEqual(self.watch()[0], 0)
+        for lines in ([entry(20), combined], [combined] * 3):
+            self.write(lines)
+            status, output = self.watch()
+            self.assertEqual(status, 1)
+            self.assertIn('has no line in the unison_private format in the last 15 min; check the vhost', output)
+            self.assertNotIn('private', output.replace('unison_private', ''))
         self.log.unlink()
         self.assertEqual(self.watch(), (0, 'ok: 0 requests in 15 min, 0 server errors, 0 rate-limited\n'))
 

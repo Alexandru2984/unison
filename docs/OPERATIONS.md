@@ -99,7 +99,7 @@ A failed round is retried twice, 30 seconds apart, so a deployment's restart doe
 - 10 or more responses were 5xx other than 507;
 - 300 or more were 429;
 - any was 507 (the board is full);
-- the newest line is not in the private format, for example after an old vhost was restored.
+- no line of the window is in the private format, for example after an old vhost was restored. Nginx workers from before a reload may still log a few lines in the old format until their connections close, such as long-lived WebSockets; on their own, these lines are not a failure.
 
 Its output gives counts, statuses, the number of client networks and up to three route shapes, such as `502 POST /api/idea/{n}/branch x8`. Run it by hand with `sudo python3 -I /usr/local/libexec/unison/logwatch.py`, adding `--minutes 60` for a longer window. Its sandbox has no network and a private `/var/log` that holds only that log.
 
