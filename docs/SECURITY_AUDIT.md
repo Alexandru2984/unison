@@ -45,7 +45,7 @@ All public ideas can be read without authentication. At audit time the live data
 
 ### Detection
 
-Current: Nginx application access/error logs and service journal, with no verified alert delivery. Review 429/5xx bursts, mutation timeouts, engine failures, connection-cap rejections and health failures. Desired detection: alert after three consecutive failed health checks or sustained 5xx/429 increases within five minutes. An actual alert channel and measured MTTD require operator setup; log messages alone are not monitoring.
+Since v2.2, a five-minute probe checks the loopback API, the database, the public path through Cloudflare, the served release, the page's security headers and the WebSocket. It alerts after three failed rounds a minute apart, so outages reach the operator within about seven minutes. A service crash alerts directly, and a six-hourly check alerts on missing, stale or damaged off-host copies. Alerts use the host's existing Telegram/mail template. Sustained 429/5xx increases, mutation timeouts and connection-cap rejections are still reviewed in the Nginx logs and the journal only.
 
 ### Response
 
@@ -114,4 +114,5 @@ New surface added in v2 and how it is bounded:
 - **Previews.** Nothing is persisted. They run in the same bounded engine slots, with their own Nginx zone and application bucket, and idea previews are cached by id.
 - **Watering.** One reaction per client per idea per day, deduplicated in memory with a per-process secret HMAC. No address is stored, the deduplication map is bounded, and hidden ideas return 404.
 - **Service worker.** It caches only same-origin `/assets` and the app shell, never `/api` or `/ws`, and is blocked in browser tests.
+- **Monitoring.** The probe is a transient, capability-free `DynamicUser` that sees no database, snapshot, credential or backup. It prints only check names and short reasons, never response bodies, because the alert forwards its journal off the host. The off-host check reuses the upload's sandbox and is read-only on the remote.
 - **Off-host backups.** A transient, capability-free `DynamicUser` receives the root-only rclone credential through `LoadCredential=` and gives rclone a private copy. It joins group `unisonapp` only to read snapshots and cannot see the live database. Archives are encrypted by rclone crypt before upload, and every run verifies them by download. Retention deletes only this job's own archive names. Accepted risk: the shared Google token has full Drive scope, and root on the VPS could delete the copies (Drive trash keeps them for 30 days).

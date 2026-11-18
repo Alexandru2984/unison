@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import closing, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
@@ -156,6 +156,86 @@ class RemoteTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.upload()
         self.assertEqual([p for p in self.store.rglob('*') if p.is_file()], [])
+
+    def check(self, *extra: str) -> dict:
+        return self.run_offsite('check', '--source', str(self.source), '--work', str(self.work), *extra)
+
+    def remote_files(self) -> list:
+        return sorted((str(p.relative_to(self.store)), p.stat().st_size) for p in self.store.rglob('*'))
+
+    def test_check_restores_the_newest_copy_without_changing_anything(self):
+        snapshot = self.snapshot(datetime.now(timezone.utc) - timedelta(minutes=1))
+        uploaded = self.upload()
+        before = self.remote_files()
+        (self.work / 'offsite-killed-check').mkdir()
+        result = self.check()
+        self.assertEqual(result['archive'], snapshot.name + '.gz')
+        self.assertEqual(result['snapshot'], snapshot.name)
+        self.assertTrue(result['matches_local'])
+        self.assertEqual((result['remote_archives'], result['incomplete']), (uploaded['remote_archives'], []))
+        self.assertEqual(self.remote_files(), before)
+        self.assertEqual(list(self.work.iterdir()), [], 'scratch space must be removed')
+
+    def test_check_allows_an_upload_in_progress_but_not_a_missed_one(self):
+        now = datetime.now(timezone.utc)
+        first = self.snapshot(now - timedelta(hours=5))
+        self.upload()
+        # A newer snapshot whose archive is still uploading (no manifest yet) is not a gap.
+        newer = self.snapshot(now - timedelta(minutes=10))
+        (self.root / 'partial.gz').write_bytes(b'upload in progress')
+        self.rclone('copyto', str(self.root / 'partial.gz'), f'{self.remote}/{newer.name}.gz')
+        result = self.check()
+        self.assertEqual(result['archive'], first.name + '.gz')
+        self.assertEqual(result['incomplete'], [newer.name + '.gz'])
+        # Past the grace period the same state means the upload never finished.
+        os.rename(newer, self.source / f'evolution-{stamp(now - timedelta(hours=3))}.db')
+        with self.assertRaisesRegex(SystemExit, 'has no complete off-host copy; check unison-offsite.service'):
+            self.check()
+
+    def test_check_reports_missing_or_stale_copies(self):
+        now = datetime.now(timezone.utc)
+        self.snapshot(now - timedelta(minutes=1))
+        with self.assertRaisesRegex(SystemExit, r'rclone lsjson failed with exit status 3 \(directory not found\)'):
+            self.check()
+        old = f'evolution-{stamp(now - timedelta(days=2))}.db.gz'
+        (self.root / old).write_bytes(b'old copy')
+        self.rclone('copyto', str(self.root / old), f'{self.remote}/{old}')
+        with self.assertRaisesRegex(SystemExit, 'No complete archive'):
+            self.check()
+        self.rclone('copyto', str(self.root / old), f'{self.remote}/{old}.sha256')
+        with self.assertRaisesRegex(SystemExit, f'newest off-host copy {old} is older than'):
+            self.check()
+        for path in self.source.iterdir():
+            path.unlink()
+        self.snapshot(now - timedelta(days=2))
+        with self.assertRaisesRegex(SystemExit, 'older than .*check unison-backup.service'):
+            self.check()
+        with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
+            self.check('--max-age-hours', '0')
+
+    def test_check_detects_a_damaged_copy_or_a_changed_snapshot(self):
+        snapshot = self.snapshot(datetime.now(timezone.utc) - timedelta(minutes=1))
+        name = self.upload()['archive']
+        original = snapshot.read_bytes()
+        with closing(sqlite3.connect(snapshot)) as database:
+            database.execute("UPDATE ideas SET content = 'changed later'")
+            database.commit()
+        with self.assertRaisesRegex(SystemExit, f'holds a different database than {snapshot.name}'):
+            self.check()
+        # A planted link is never followed, even to a byte-identical file.
+        (self.root / 'elsewhere.db').write_bytes(original)
+        snapshot.unlink()
+        snapshot.symlink_to(self.root / 'elsewhere.db')
+        with self.assertRaisesRegex(SystemExit, f'Cannot read {snapshot.name}'):
+            self.check()
+        snapshot.unlink()
+        snapshot.write_bytes(original)
+        self.assertTrue(self.check()['matches_local'])
+        damaged = self.root / name
+        damaged.write_bytes(gzip.compress(b'not the snapshot', mtime=0))
+        self.rclone('copyto', str(damaged), f'{self.remote}/{name}')
+        with self.assertRaisesRegex(SystemExit, 'does not match its manifest'):
+            self.check()
 
     def test_retention_only_removes_old_archives_of_this_program(self):
         now = datetime.now(timezone.utc)

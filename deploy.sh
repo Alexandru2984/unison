@@ -225,26 +225,41 @@ PY
 armed=0
 
 # Post-release housekeeping: failures are reported but never undo a verified release.
-# Failed backups use this VPS's operator alert channel when it provides one.
-alert_template=/etc/systemd/system/swift-vapor-alert@.service
-install_backup_units() {
-  local unit
-  install -m 0644 "$project_dir/infra/systemd/unison-backup.service" "$project_dir/infra/systemd/unison-backup.timer" \
-    "$project_dir/infra/systemd/unison-offsite.service" /etc/systemd/system/ || return 1
-  for unit in unison-backup unison-offsite; do
-    if [[ -f "$alert_template" ]]; then
-      install -d -m 0755 "/etc/systemd/system/$unit.service.d" || return 1
-      install -m 0644 "$project_dir/infra/systemd/alert.conf" "/etc/systemd/system/$unit.service.d/alert.conf" || return 1
-    else
-      rm -f "/etc/systemd/system/$unit.service.d/alert.conf"
-    fi
-  done
-  systemctl daemon-reload && systemctl enable --now unison-backup.timer
+# Failures and recoveries use this VPS's operator alert channel when it provides one.
+# The health probe is installed outside the API release so it outlives a broken one.
+offsite_credential=/etc/unison-backend/offsite-rclone.conf
+drop_in() {  # unit, drop-in file, host template it needs
+  if [[ -f "$3" ]]; then
+    install -d -m 0755 "/etc/systemd/system/$1.service.d" \
+      && install -m 0644 "$project_dir/infra/systemd/$2" "/etc/systemd/system/$1.service.d/$2"
+  else
+    rm -f "/etc/systemd/system/$1.service.d/$2"
+  fi
 }
-if ! install_backup_units; then
-  echo 'Backup units were not fully installed; inspect unison-backup.timer and unison-offsite.service.' >&2
+install_ops_units() {
+  local unit
+  install -d -m 0755 /usr/local/libexec/unison || return 1
+  install -m 0755 "$project_dir/scripts/healthcheck.py" /usr/local/libexec/unison/healthcheck.py || return 1
+  install -m 0644 "$project_dir"/infra/systemd/unison-{backup,offsite,offsite-check,health}.service \
+    "$project_dir"/infra/systemd/unison-{backup,offsite-check,health}.timer /etc/systemd/system/ || return 1
+  for unit in unison-backend unison-backup unison-offsite unison-offsite-check unison-health; do
+    drop_in "$unit" alert.conf /etc/systemd/system/swift-vapor-alert@.service || return 1
+  done
+  for unit in unison-backup unison-offsite unison-offsite-check unison-health; do
+    drop_in "$unit" resolved.conf /etc/systemd/system/swift-vapor-resolved@.service || return 1
+  done
+  systemctl daemon-reload && systemctl enable --now unison-backup.timer unison-health.timer || return 1
+  # The check fails loudly without its credential, so it only runs once that exists.
+  if [[ -f "$offsite_credential" ]]; then
+    systemctl enable --now unison-offsite-check.timer
+  else
+    systemctl disable --now unison-offsite-check.timer 2>/dev/null || true
+  fi
+}
+if ! install_ops_units; then
+  echo 'Backup and monitoring units were not fully installed; inspect the unison-* units.' >&2
 fi
-if [[ ! -f /etc/unison-backend/offsite-rclone.conf ]]; then
+if [[ ! -f "$offsite_credential" ]]; then
   echo 'Off-host backup copies are not configured yet; see docs/OPERATIONS.md.' >&2
 fi
 python3 "$project_dir/scripts/prune_releases.py" --apply --protect "$previous_backend" --protect "$previous_frontend" --protect "$backup_dir" > "$backup_dir/prune.json" \

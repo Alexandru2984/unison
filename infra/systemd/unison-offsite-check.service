@@ -1,0 +1,54 @@
+[Unit]
+Description=Freshness and restore check of the Idea Evolution off-host copies
+# Read-only on the remote. Unlike the upload it never skips itself: a missing
+# script or credential fails the check, so a silent gap reaches the operator.
+Wants=network-online.target
+After=network-online.target unison-offsite.service
+
+[Service]
+Type=oneshot
+# The upload's sandbox: snapshots readable through group unisonapp for this
+# process only, its own credential copy, and nothing of the live service.
+DynamicUser=yes
+SupplementaryGroups=unisonapp
+LoadCredential=rclone.conf:/etc/unison-backend/offsite-rclone.conf
+CacheDirectory=unison-offsite-check
+CacheDirectoryMode=0700
+UMask=0077
+Environment=GOMAXPROCS=2
+ExecStart=/usr/bin/python3 -I /opt/unison-backend/current/offsite.py check --source /var/lib/unison-backups --remote gdrive-vps-crypt:apps/unison.micutu.com
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/unison-backend -/etc/unison-backend -/var/backups/unison-backend
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+TasksMax=64
+MemoryMax=512M

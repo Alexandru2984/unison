@@ -9,6 +9,11 @@ restores the database in scratch space and verifies it before it applies
 retention. Remote archives are never overwritten, and retention deletes only
 this program's archive names while always keeping the newest copies.
 
+`check` runs on its own timer and changes nothing: it fails when the newest
+snapshot or its off-host copy is missing or stale, and otherwise downloads and
+restores that copy again, so a gap or a damaged copy reaches the operator even
+when no upload ran to report it.
+
 `list` shows the remote archives. `fetch` is the operator's restore path: it
 downloads an archive (the newest by default), checks it against its manifest and
 writes a verified database file that is ready for the documented restore steps.
@@ -35,6 +40,11 @@ DIGEST = re.compile(r'^([0-9a-f]{64})  (\S+)$')
 MAX_BYTES = 512 * 1024 * 1024
 CHUNK = 1024 * 1024
 RCLONE_TIMEOUT = 600
+# rclone's documented exit statuses that need no log to understand.
+RCLONE_STATUS = {3: 'directory not found', 4: 'file not found', 7: 'fatal error, such as an invalid credential',
+                 8: 'transfer limit exceeded'}
+# How long the newest snapshot may wait for its off-host copy before `check` reports it.
+UPLOAD_GRACE = timedelta(hours=2)
 
 
 def remote_folder(value: str) -> str:
@@ -107,6 +117,30 @@ def newest_snapshot(directory: Path, max_age: timedelta, now: datetime) -> tuple
     return directory / name, stamp
 
 
+def read_snapshot_digest(path: Path) -> str | None:
+    """SHA-256 of a local snapshot, without following links; None when it is gone."""
+    try:
+        handle = os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC), 'rb')
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise SystemExit(f'Cannot read {path.name}: {error.strerror}') from None
+    with handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise SystemExit(f'{path.name} is not a regular file')
+        digest = hashlib.sha256()
+        for block in iter(lambda: handle.read(CHUNK), b''):
+            digest.update(block)
+        return digest.hexdigest()
+
+
+def clear_scratch(work: Path) -> None:
+    # systemd runs one instance at a time; scratch left by a killed run holds plaintext.
+    for stale in work.glob('offsite-*'):
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale)
+
+
 def stage(source: Path, scratch: Path, stamp: str) -> dict:
     """Freeze the snapshot privately, verify it and build its deterministic archive."""
     database = scratch / source.name
@@ -155,7 +189,8 @@ class Rclone:
         result = subprocess.run([*self.base, *args], stdin=subprocess.DEVNULL, env=self.env, timeout=RCLONE_TIMEOUT,
                                 stdout=subprocess.PIPE if capture else None, text=True, check=False)
         if result.returncode != 0:
-            raise SystemExit(f'rclone {args[0]} failed with exit status {result.returncode}')
+            reason = RCLONE_STATUS.get(result.returncode)
+            raise SystemExit(f'rclone {args[0]} failed with exit status {result.returncode}' + (f' ({reason})' if reason else ''))
         return result.stdout or ''
 
     def archives(self, remote: str) -> dict[str, int]:
@@ -199,10 +234,7 @@ def verify_remote(rclone: Rclone, remote: str, name: str, scratch: Path) -> tupl
 def upload(args) -> dict:
     now = datetime.now(timezone.utc)
     source, stamp = newest_snapshot(args.source, timedelta(hours=args.max_age_hours), now)
-    # systemd runs one instance at a time; scratch left by a killed run holds plaintext.
-    for stale in args.work.glob('offsite-*'):
-        if stale.is_dir() and not stale.is_symlink():
-            shutil.rmtree(stale)
+    clear_scratch(args.work)
     with tempfile.TemporaryDirectory(prefix='offsite-', dir=args.work) as directory:
         scratch = Path(directory)
         rclone = Rclone(args.rclone, args.config, scratch)
@@ -234,6 +266,39 @@ def upload(args) -> dict:
             os.fsync(handle.fileno())
         os.replace(partial, args.state / 'status.json')
     return status
+
+
+def check(args) -> dict:
+    """Read-only: the newest snapshot has a fresh, complete off-host copy that restores."""
+    now = datetime.now(timezone.utc)
+    max_age = timedelta(hours=args.max_age_hours)
+    local, local_stamp = newest_snapshot(args.source, max_age, now)
+    clear_scratch(args.work)
+    with tempfile.TemporaryDirectory(prefix='offsite-', dir=args.work) as directory:
+        scratch = Path(directory)
+        rclone = Rclone(args.rclone, args.config, scratch)
+        present = rclone.archives(args.remote)
+        archives = sorted(name for name in present if ARCHIVE.match(name))
+        # The manifest is uploaded after its archive: an archive without one is an
+        # upload in progress or an interrupted one, never a usable copy.
+        complete = [name for name in archives if f'{name}.sha256' in present]
+        if not complete:
+            raise SystemExit(f'No complete archive in {args.remote}; check unison-offsite.service')
+        name = complete[-1]
+        stamp = ARCHIVE.match(name).group(1)
+        if parse_stamp(stamp) < now - max_age:
+            raise SystemExit(f'The newest off-host copy {name} is older than {max_age}; check unison-offsite.service')
+        if stamp < local_stamp and parse_stamp(local_stamp) < now - UPLOAD_GRACE:
+            raise SystemExit(f'Snapshot {local.name} has no complete off-host copy; check unison-offsite.service')
+        _, digests = verify_remote(rclone, args.remote, name, scratch)
+    counterpart = args.source / name.removesuffix('.gz')
+    local_digest = read_snapshot_digest(counterpart)
+    if local_digest is not None and local_digest != digests[counterpart.name]:
+        raise SystemExit(f'Remote {name} holds a different database than {counterpart.name}; inspect both')
+    return {'status': 'ok', 'checked_at': now.isoformat(timespec='seconds'), 'snapshot': local.name, 'archive': name,
+            'archive_age_hours': round((now - parse_stamp(stamp)).total_seconds() / 3600, 1),
+            'matches_local': local_digest is not None, 'remote_archives': len(complete),
+            'incomplete': [item for item in archives if item not in complete]}
 
 
 def list_archives(args) -> dict:
@@ -276,18 +341,19 @@ def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
     credentials = os.environ.get('CREDENTIALS_DIRECTORY')
-    for command in ('upload', 'list', 'fetch'):
+    for command in ('upload', 'check', 'list', 'fetch'):
         sub = commands.add_parser(command)
         sub.add_argument('--remote', type=remote_folder, required=True, help='rclone remote folder, e.g. vault:apps/site')
         sub.add_argument('--config', type=Path, required=credentials is None,
                          default=Path(credentials, 'rclone.conf') if credentials else None)
         sub.add_argument('--rclone', default='/usr/bin/rclone')
-        if command == 'upload':
+        if command in ('upload', 'check'):
             sub.add_argument('--source', type=Path, required=True, help='directory of daily snapshots')
             sub.add_argument('--work', type=Path, required='CACHE_DIRECTORY' not in os.environ,
                              default=os.environ.get('CACHE_DIRECTORY'), help='private, disk-backed scratch directory')
+            sub.add_argument('--max-age-hours', type=float, default=36 if command == 'upload' else 30)
+        if command == 'upload':
             sub.add_argument('--state', type=Path, default=os.environ.get('STATE_DIRECTORY'))
-            sub.add_argument('--max-age-hours', type=float, default=36)
             sub.add_argument('--keep-daily', type=int, default=30)
             sub.add_argument('--keep-monthly', type=int, default=12)
         if command == 'fetch':
@@ -297,10 +363,14 @@ def main(argv=None) -> None:
     if args.command == 'upload':
         if args.keep_daily < 7 or args.keep_monthly < 1:
             parser.error('keep at least 7 daily and 1 monthly archives')
-        args.work, args.state = Path(args.work), Path(args.state) if args.state else None
+        args.state = Path(args.state) if args.state else None
+    if args.command in ('upload', 'check'):
+        if args.max_age_hours <= 0:
+            parser.error('--max-age-hours must be positive')
+        args.work = Path(args.work)
     if args.command == 'fetch' and args.name is not None and not ARCHIVE.match(args.name):
         parser.error('--name must be an evolution-<UTC stamp>.db.gz archive')
-    result = {'upload': upload, 'list': list_archives, 'fetch': fetch}[args.command](args)
+    result = {'upload': upload, 'check': check, 'list': list_archives, 'fetch': fetch}[args.command](args)
     print(json.dumps(result))
 
 

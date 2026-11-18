@@ -1,0 +1,11 @@
+[Unit]
+Description=Probe Idea Evolution every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

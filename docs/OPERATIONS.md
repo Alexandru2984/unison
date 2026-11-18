@@ -43,7 +43,14 @@ After every successful snapshot, `unison-backup.service` starts `unison-offsite.
 3. Downloads both again, compares hashes, restores the database in scratch space and runs `PRAGMA integrity_check`. A remote copy that differs fails the job; delete that archive and its manifest manually once you understand why.
 4. Applies retention: the newest archive of each of the last 30 days and of each of the last 12 months. Only `evolution-<UTC stamp>.db.gz` archives and their manifests in that folder are ever deleted, and Google Drive moves deleted files to its trash.
 
-Check it with `journalctl -u unison-offsite` and `sudo cat /var/lib/unison-offsite/status.json`. When the host's `swift-vapor-alert@.service` template exists, deployment installs drop-ins so that a failure of either backup unit sends the host's operator alert.
+Check it with `journalctl -u unison-offsite` and `sudo cat /var/lib/unison-offsite/status.json`. A failed run sends an operator alert (see [monitoring](#monitoring-and-alerts)).
+
+Every six hours, at 00:47, 06:47, 12:47 and 18:47 UTC, `unison-offsite-check.service` runs `offsite.py check` in the same sandbox. It is read-only on Google Drive. It fails when any of these hold:
+- the newest local snapshot is more than 30 hours old;
+- the newest complete copy (an archive with its manifest) is more than 30 hours old;
+- a snapshot is still without a complete copy two hours after it was taken.
+
+Otherwise it downloads and restores that copy again and compares it with the local snapshot of the same name. Unlike the upload, it never skips itself: a missing credential or script fails it, so a silent gap still raises an alert. Deployment enables its timer only once the credential exists. Check it with `journalctl -u unison-offsite-check`.
 
 The credential is `/etc/unison-backend/offsite-rclone.conf` (root, 0600). It holds only the `gdrive` and `gdrive-vps-crypt` remotes, the same ones the other applications on this VPS use. The job skips itself while the file is absent. To provision or rotate it, copy those two sections from an authorised rclone configuration. The crypt passwords decrypt every archive: keep them in a password manager outside this VPS, because losing the server also loses this copy of them.
 
@@ -58,6 +65,27 @@ offsite fetch --output /root/evolution-restore.db   # newest; or --name evolutio
 `fetch` verifies the manifest, decompresses with a size limit, checks integrity and refuses to overwrite. Install the resulting file with the restore steps above. On a new server, run the same script from the repository with `rclone` and the configuration file.
 
 Limits: root on this VPS can use the token to delete the Drive copies, which then stay in the Drive trash for 30 days. The token has full Drive scope and is shared with the other applications. Protecting against a compromised host requires a write-once (object-locked) destination.
+
+## Monitoring and alerts
+
+`unison-health.timer` runs `unison-health.service` every five minutes. The probe is installed at `/usr/local/libexec/unison/healthcheck.py`, outside the API release, so it keeps running when a release or the service is broken. It runs as a transient user that cannot read the database, snapshots, credentials or backups. Six checks must pass:
+
+| Check | Requirement |
+| --- | --- |
+| `api` | Loopback `/api/health` is ok, the engine is present and the revision is the installed release's. |
+| `stats` | Loopback `/api/stats` answers from the database. |
+| `public` | `/api/health` through Cloudflare, the tunnel and Nginx reports the same revision. |
+| `release` | The public `/release.json` is the installed frontend, built from the API's commit. |
+| `page` | `/` is the application shell with CSP, HSTS and `nosniff`, and its entry script loads. |
+| `websocket` | `wss://…/ws` completes the WebSocket handshake. |
+
+A failed round is retried twice, 30 seconds apart, so a deployment's restart does not raise an alert. An outage is therefore reported within about seven minutes. The output names failing checks without response bodies, because the alert forwards the unit's journal. Requests identify themselves as `unison-healthcheck/1`; Cloudflare rejects Python's default client name. Run it by hand with `sudo systemctl start unison-health` or, read-only, with `python3 -I scripts/healthcheck.py`.
+
+When the host provides the `swift-vapor-alert@.service` and `swift-vapor-resolved@.service` templates, deployment installs drop-ins:
+- `alert.conf` (`OnFailure=`) for `unison-backend`, `unison-backup`, `unison-offsite`, `unison-offsite-check` and `unison-health`;
+- `resolved.conf` (`OnSuccess=`) for the four periodic units.
+
+The template sends the operator alert through Telegram, falling back to mail. It repeats the same problem at most once a day and sends one "resolved" note when the unit next succeeds. A crash of `unison-backend` itself alerts on its own, and `Restart=always` keeps restarting it. Check the units with `systemctl list-timers 'unison-*'` and `systemctl --failed`.
 
 ### Deployment backups and rollback
 
@@ -85,4 +113,4 @@ Use `sudo python3 scripts/moderate.py queue` to inspect pending reports and [the
 
 ## Remaining operator work
 
-Connect API health/error alerts to an owner-selected channel. The backup units already report failures through the host's alert template. Rehearse a full restore on a spare host occasionally; each off-host run restores only into scratch space. Decide retention and moderation rules, and review Cloudflare origin rules. These cannot be considered complete merely because a script or log exists.
+Outages, failed backups and stale off-host copies alert through the host's template. Bursts of 429/5xx responses and engine timeouts are still only in the logs. Rehearse a full restore on a spare host occasionally; each off-host run and check restores only into scratch space. Decide retention and moderation rules, and review Cloudflare origin rules. These cannot be considered complete merely because a script or log exists.

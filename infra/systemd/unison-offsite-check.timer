@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the Idea Evolution off-host copies every six hours
+
+[Timer]
+# Away from the 03:17 UTC snapshot and its upload.
+OnCalendar=*-*-* 00/6:47:00 UTC
+RandomizedDelaySec=10min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

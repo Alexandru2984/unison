@@ -1,0 +1,47 @@
+[Unit]
+Description=Idea Evolution health probe (local API, public site, live updates)
+# The probe lives outside the API release, so it still runs, and alerts, when
+# the release or the service is broken.
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Sees only public files: no database, snapshots, credentials or backups.
+DynamicUser=yes
+UMask=0077
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/unison/healthcheck.py --local http://127.0.0.1:8097 --public https://unison.micutu.com --api-release /opt/unison-backend/current --site-release /var/www/unison.micutu.com/current
+Nice=10
+TimeoutStartSec=6min
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/unison-backend -/etc/unison-backend -/var/backups/unison-backend -/var/lib/unison-backups
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+KeyringMode=private
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+TasksMax=16
+MemoryMax=128M
