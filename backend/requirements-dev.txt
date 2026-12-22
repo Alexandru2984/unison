@@ -1,6 +1,6 @@
 -r requirements.txt
 # Starlette 1.x's TestClient is built on httpx2.
-httpx2==2.16.2
+httpx2==2.18.1
 pip-audit==2.10.1
 # Regenerate requirements.lock after changing requirements.txt:
 #   pip-compile --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url \
